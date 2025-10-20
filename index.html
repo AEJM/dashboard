@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sopa de Letras – 15×15</title>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#ffffff;
+    --ink:#1f2937;
+    --muted:#6b7280;
+    --accent:#fb923c;
+    --accent-weak:#fde7d6;
+    --found:#22c55e;
+    --grid:#e5e7eb;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    font-family:'Roboto',sans-serif;
+    background:var(--bg);
+    color:var(--ink);
+  }
+  .wrap{display:grid;grid-template-columns:320px 1fr;min-height:100vh;}
+  aside{padding:24px;border-right:1px solid var(--grid);}
+  main{padding:24px;display:flex;flex-direction:column;gap:16px;align-items:center;}
+  h1{font-size:clamp(18px,2.8vw,24px);margin:0 0 8px;}
+  .subtitle{color:var(--muted);font-size:14px;margin-bottom:16px;}
+  .counter{display:inline-flex;align-items:center;gap:8px;font-weight:600;
+    padding:8px 12px;border:1px solid var(--grid);border-radius:999px;
+    background:var(--accent-weak);color:#7c2d12;}
+  .list{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:8px;}
+  .list li{display:flex;align-items:center;justify-content:space-between;
+    border:1px solid var(--grid);border-radius:10px;padding:10px 12px;
+    background:#fff;font-weight:500;}
+  .list li.found{color:var(--found);text-decoration:line-through;
+    background:#f0fdf4;border-color:#bbf7d0;}
+  .board-wrap{position:relative;width:min(92vw,720px);aspect-ratio:1/1;
+    border:1px solid var(--grid);border-radius:14px;overflow:hidden;background:#fff;touch-action:none;}
+  .grid{position:absolute;inset:0;display:grid;
+    grid-template-columns:repeat(15,1fr);grid-template-rows:repeat(15,1fr);}
+  .cell{display:grid;place-items:center;user-select:none;border-right:1px solid var(--grid);
+    border-bottom:1px solid var(--grid);font-weight:700;
+    font-size:clamp(14px,1.9vw,22px);cursor:crosshair;}
+  .cell:nth-child(15n){border-right:none;}
+  .cell:nth-last-child(-n+15){border-bottom:none;}
+  .cell.highlight{background:var(--accent-weak);}
+  .cell.found{
+    background:rgba(34,197,94,0.25)!important;
+    color:#065f46;
+  }
+  svg.overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;}
+  .drag-line{
+    fill:none;stroke:var(--accent);stroke-width:6;stroke-linecap:round;stroke-opacity:.9;
+  }
+  .confirmed-line{
+    fill:none;
+    stroke:rgba(34,197,94,0.5); /* línea verde 50% de transparencia */
+    stroke-width:8;
+    stroke-linecap:round;
+    stroke-opacity:0.5;
+    filter:none;
+  }
+  .toolbar{width:min(92vw,720px);display:flex;align-items:center;justify-content:space-between;gap:12px;}
+  .btn{border:none;background:var(--accent);color:#111827;font-weight:700;padding:10px 14px;border-radius:10px;cursor:pointer;}
+  .btn:disabled{opacity:.5;cursor:not-allowed;}
+  @media(max-width:960px){
+    .wrap{grid-template-columns:1fr;}
+    aside{border-right:none;border-bottom:1px solid var(--grid);}
+    .list{grid-template-columns:repeat(2,1fr);}
+  }
+  @media(max-width:560px){
+    .list{grid-template-columns:1fr;}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <aside>
+    <h1>Sopa de letras</h1>
+    <div class="subtitle">Encuentra todas las palabras. Puedes seleccionar en horizontal, vertical o diagonal.</div>
+    <div class="counter" id="counter">Encontradas: 0 / 10</div>
+    <ul class="list" id="wordList"></ul>
+  </aside>
+  <main>
+    <div class="toolbar">
+      <div class="subtitle">Arrastra para seleccionar letras.</div>
+      <button class="btn" id="resetBtn">Reiniciar</button>
+    </div>
+    <div class="board-wrap" id="boardWrap">
+      <div class="grid" id="grid"></div>
+      <svg class="overlay" id="overlay" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <line id="dragLine" class="drag-line" x1="0" y1="0" x2="0" y2="0" style="display:none;"/>
+      </svg>
+    </div>
+  </main>
+</div>
+
+<script>
+(function(){
+  const SIZE=15;
+  const WORDS=["TECNOLOGIA","EDUCACION","INTELIGENCIA","TEORIAS","METODOLOGIAS",
+    "ESTUDIOS","ARTICULOS","ESTRATEGIAS","COMUNICACION","EFICIENCIA"];
+  const DIRECTIONS=[{dx:1,dy:0},{dx:-1,dy:0},{dx:0,dy:1},{dx:0,dy:-1},
+    {dx:1,dy:1},{dx:-1,dy:-1},{dx:1,dy:-1},{dx:-1,dy:1}];
+  let grid=[],found=new Set(),isDrag=false,start=null,cur=null;
+  const gridEl=document.getElementById('grid'),
+        listEl=document.getElementById('wordList'),
+        counter=document.getElementById('counter'),
+        overlay=document.getElementById('overlay'),
+        dragLine=document.getElementById('dragLine'),
+        reset=document.getElementById('resetBtn');
+
+  const rand=n=>Math.floor(Math.random()*n);
+  const letter=()=>String.fromCharCode(65+rand(26));
+  const inB=(r,c)=>r>=0&&c>=0&&r<SIZE&&c<SIZE;
+  const canP=(w,r,c,d)=>{
+    for(let i=0;i<w.length;i++){
+      const rr=r+d.dy*i,cc=c+d.dx*i;
+      if(!inB(rr,cc))return false;
+      const ch=grid[rr][cc];
+      if(ch!=""&&ch!=w[i])return false;
+    }return true;
+  };
+  const place=w=>{
+    for(let t=0;t<400;t++){
+      const d=DIRECTIONS[rand(DIRECTIONS.length)];
+      const maxR=d.dy===1?SIZE-w.length:d.dy===-1?SIZE-1:SIZE-1;
+      const minR=d.dy===-1?w.length-1:0;
+      const maxC=d.dx===1?SIZE-w.length:d.dx===-1?SIZE-1:SIZE-1;
+      const minC=d.dx===-1?w.length-1:0;
+      const r0=minR+rand(maxR-minR+1),c0=minC+rand(maxC-minC+1);
+      if(canP(w,r0,c0,d)){
+        for(let i=0;i<w.length;i++){
+          grid[r0+d.dy*i][c0+d.dx*i]=w[i];
+        }return true;
+      }
+    }return false;
+  };
+  const fill=()=>{for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++)if(grid[r][c]=="")grid[r][c]=letter();};
+  const renderList=()=>{listEl.innerHTML="";WORDS.forEach(w=>{
+    const li=document.createElement('li');li.textContent=w;li.dataset.w=w;listEl.appendChild(li);
+  });};
+  const updateCounter=()=>counter.textContent=`Encontradas: ${found.size} / ${WORDS.length}`;
+  const renderGrid=()=>{
+    gridEl.innerHTML="";
+    for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++){
+      const d=document.createElement('div');d.className='cell';d.textContent=grid[r][c];
+      d.dataset.r=r;d.dataset.c=c;gridEl.appendChild(d);
+    }
+  };
+  const center=(r,c)=>({x:((c+.5)/SIZE)*100,y:((r+.5)/SIZE)*100});
+  const sameLine=(sr,sc,er,ec)=>{
+    const dr=er-sr,dc=ec-sc;
+    if(dr===0&&dc===0)return null;
+    if(dr===0)return{dy:0,dx:Math.sign(dc)};
+    if(dc===0)return{dy:Math.sign(dr),dx:0};
+    if(Math.abs(dr)===Math.abs(dc))return{dy:Math.sign(dr),dx:Math.sign(dc)};
+    return null;
+  };
+  const collect=(sr,sc,er,ec)=>{
+    const v=sameLine(sr,sc,er,ec);if(!v)return null;
+    const len=Math.max(Math.abs(er-sr),Math.abs(ec-sc))+1;
+    const cells=[];for(let i=0;i<len;i++){
+      const rr=sr+v.dy*i,cc=sc+v.dx*i;if(!inB(rr,cc))return null;cells.push([rr,cc]);
+    }return cells;
+  };
+  const txt=c=>c.map(([r,c])=>grid[r][c]).join('');
+  const markFound=cells=>{
+    cells.forEach(([r,c])=>gridEl.children[r*SIZE+c].classList.add('found'));
+    const a=cells[0],b=cells[cells.length-1];
+    const p1=center(a[0],a[1]),p2=center(b[0],b[1]);
+    const l=document.createElementNS("http://www.w3.org/2000/svg","line");
+    l.setAttribute('x1',p1.x);l.setAttribute('y1',p1.y);
+    l.setAttribute('x2',p2.x);l.setAttribute('y2',p2.y);
+    l.setAttribute('class','confirmed-line');
+    overlay.appendChild(l);
+  };
+  const strike=w=>{
+    const li=[...listEl.children].find(e=>e.dataset.w===w);
+    if(li&&!li.classList.contains('found'))li.classList.add('found');
+  };
+  const resetDrag=()=>{isDrag=false;start=null;cur=null;dragLine.style.display='none';};
+  const startGame=()=>{
+    grid=Array.from({length:SIZE},()=>Array(SIZE).fill(""));
+    found.clear();overlay.querySelectorAll('.confirmed-line').forEach(n=>n.remove());
+    const sh=[...WORDS].sort(()=>Math.random()-.5);
+    sh.forEach(w=>{if(!place(w))place([...w].reverse().join(''));});
+    fill();renderGrid();renderList();updateCounter();
+  };
+  const getCell=t=>t?.closest?.('.cell');
+  const begin=c=>{
+    if(!c)return;isDrag=true;
+    start={r:+c.dataset.r,c:+c.dataset.c};
+    const p=center(start.r,start.c);
+    dragLine.setAttribute('x1',p.x);dragLine.setAttribute('y1',p.y);
+    dragLine.setAttribute('x2',p.x);dragLine.setAttribute('y2',p.y);
+    dragLine.style.display='block';
+  };
+  const move=c=>{
+    if(!isDrag||!c)return;
+    const r=+c.dataset.r,cx=+c.dataset.c;
+    cur={r,c:cx};
+    const end=center(r,cx);
+    dragLine.setAttribute('x2',end.x);
+    dragLine.setAttribute('y2',end.y);
+  };
+  const finish=c=>{
+    if(!isDrag)return resetDrag();
+    const e=c?{r:+c.dataset.r,c:+c.dataset.c}:cur;
+    const path=collect(start.r,start.c,e.r,e.c);
+    if(!path||path.length<2)return resetDrag();
+    const text=txt(path);
+    let match=null;
+    for(const w of WORDS){
+      if(found.has(w))continue;
+      if(text===w||[...text].reverse().join('')===w){match=w;break;}
+    }
+    if(match){markFound(path);strike(match);found.add(match);updateCounter();}
+    dragLine.style.display='none';resetDrag();
+  };
+
+  gridEl.addEventListener('mousedown',e=>begin(getCell(e.target)));
+  gridEl.addEventListener('mouseover',e=>{if(!isDrag)return;move(getCell(e.target));});
+  window.addEventListener('mouseup',e=>finish(getCell(e.target)));
+  gridEl.addEventListener('touchstart',e=>{
+    const t=e.touches[0];const c=getCell(document.elementFromPoint(t.clientX,t.clientY));if(c){begin(c);e.preventDefault();}
+  },{passive:false});
+  gridEl.addEventListener('touchmove',e=>{
+    if(!isDrag)return;const t=e.touches[0];const c=getCell(document.elementFromPoint(t.clientX,t.clientY));if(c){move(c);e.preventDefault();}
+  },{passive:false});
+  gridEl.addEventListener('touchend',e=>{
+    const t=e.changedTouches[0];const c=getCell(document.elementFromPoint(t.clientX,t.clientY));finish(c);
+  });
+  reset.addEventListener('click',startGame);
+  startGame();
+})();
+</script>
+</body>
+</html>
